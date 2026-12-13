@@ -1,0 +1,181 @@
+import { MISSION_BY_ID, SCENARIO_BY_ID, TOKEN_BY_ID } from "./data";
+import type { Game, KillRecord, Side } from "./types";
+
+export type ScoreLine = { label: string; tally: number; each: number; vp: number };
+
+function inAto(ato: number | undefined, recAto: number): boolean {
+  return ato == null || recAto === ato;
+}
+
+function killsOf(g: Game, side: Side, ato?: number): KillRecord[] {
+  return g.kills.filter((k) => k.victim !== side && inAto(ato, k.ato));
+}
+
+export function attritionLines(g: Game, side: Side, ato?: number): ScoreLine[] {
+  const ks = killsOf(g, side, ato);
+  const high = ks.filter((k) => k.kind === "ship" || k.kind === "bomber" || k.kind === "ada" || k.kind === "aew").length;
+  const sq = ks.filter((k) => k.kind === "squadron").length;
+  const other = ks.filter((k) => k.kind === "other").length;
+  const base = g.baseHits.filter((b) => b.victim !== side && inAto(ato, b.ato)).reduce((s, b) => s + b.n, 0);
+  return [
+    { label: "Ships, bombers, ADA, AEW", tally: high, each: 3, vp: high * 3 },
+    { label: "Squadron cards", tally: sq, each: 2, vp: sq * 2 },
+    { label: "Other tokens", tally: other, each: 1, vp: other },
+    { label: "Airbase hits", tally: base, each: 1, vp: base },
+  ];
+}
+
+function interdictionLines(g: Game, side: Side, ato?: number): ScoreLine[] {
+  const ks = killsOf(g, side, ato);
+  const four = ks.filter((k) => k.kind === "bomber" || k.kind === "aew" || k.kind === "squadron").length;
+  const three = ks.filter((k) => k.kind === "ship" || k.kind === "ada").length;
+  const two = ks.filter((k) => k.kind === "other").length;
+  const base = g.baseHits.filter((b) => b.victim !== side && inAto(ato, b.ato)).reduce((s, b) => s + b.n, 0);
+  return [
+    { label: "Bombers, AEW, squadron cards", tally: four, each: 4, vp: four * 4 },
+    { label: "Ships and ADA", tally: three, each: 3, vp: three * 3 },
+    { label: "Other tokens", tally: two, each: 2, vp: two * 2 },
+    { label: "Airbase hits", tally: base, each: 1, vp: base },
+  ];
+}
+
+function counterLines(g: Game, side: Side, ato?: number): ScoreLine[] {
+  const ground = killsOf(g, side, ato).filter((k) => k.air && k.onGround).length;
+  const plarf = g.played.filter((p) => p.side === side && inAto(ato, p.ato) && p.cardId >= 75 && p.cardId <= 79).length;
+  const base = g.baseHits.filter((b) => b.victim !== side && inAto(ato, b.ato)).reduce((s, b) => s + b.n, 0);
+  return [
+    { label: "Enemy aircraft destroyed on the ground", tally: ground, each: 3, vp: ground * 3 },
+    { label: "PLARF cards played", tally: plarf, each: 1, vp: plarf },
+    { label: "Airbase hits", tally: base, each: 1, vp: base },
+  ];
+}
+
+function cyberAt(g: Game, side: Side, ato: number): number {
+  return g.cyberAtEnd.find((c) => c.side === side && c.ato === ato)?.rate ?? g.cyber[side];
+}
+
+function atoBonus(g: Game, side: Side, ato?: number): ScoreLine[] {
+  const mission = g.mission[side];
+  const lines: ScoreLine[] = [];
+  const hands = g.eoHand.filter((h) => h.side === side && inAto(ato, h.ato));
+  if (mission === 50 || mission === 104) {
+    const unactivated = hands.reduce((s, h) => s + h.unactivated, 0);
+    const unused = hands.reduce((s, h) => s + h.unusedTokenEnablers, 0);
+    lines.push({ label: "Squadrons fielded but not launched", tally: unactivated, each: 2, vp: unactivated * 2 });
+    lines.push({ label: "Unused token enablers", tally: unused, each: 2, vp: unused * 2 });
+  }
+  if (mission === 53) {
+    let vp = 0;
+    for (const h of hands) vp += 3 * cyberAt(g, side, h.ato);
+    const nk = g.played.filter((p) => p.side === side && inAto(ato, p.ato) && isNk(p.cardId)).length;
+    lines.push({ label: "Cyber rate ×3 at each ATO end", tally: hands.length, each: 3, vp });
+    lines.push({ label: "EW, cyber, space, and SOF cards played", tally: nk, each: 1, vp: nk });
+  }
+  if (mission === 107) {
+    for (const row of g.navalAtEnd.filter((n) => n.side === side && inAto(ato, n.ato))) {
+      lines.push({ label: `Naval units on the board at end of ATO ${row.ato}`, tally: row.n, each: 3, vp: row.n * 3 });
+    }
+    const navalCards = g.played.filter((p) => p.side === side && inAto(ato, p.ato) && isNavalCard(p.cardId)).length;
+    const intact = hands.reduce((s, h) => s + h.intactSquadrons, 0);
+    const cyberVp = hands.reduce((s, h) => s + 2 * cyberAt(g, side, h.ato), 0);
+    lines.push({ label: "Cyber rate ×2 at each ATO end", tally: hands.length, each: 2, vp: cyberVp });
+    lines.push({ label: "Naval enablers played", tally: navalCards, each: 1, vp: navalCards });
+    lines.push({ label: "Intact squadrons fielded", tally: intact, each: 1, vp: intact });
+  }
+  if (mission === 54 && side === "US") {
+    const rows = g.ruleOfLaw.filter((r) => r.side === side && inAto(ato, r.ato));
+    const sq = rows.reduce((s, r) => s + r.squadrons, 0);
+    const tok = rows.reduce((s, r) => s + r.tokens, 0);
+    lines.push({ label: "Squadrons activated (per turn)", tally: sq, each: 2, vp: sq * 2 });
+    lines.push({ label: "Tokens generated by enablers", tally: tok, each: 1, vp: tok });
+  }
+  if (SCENARIO_BY_ID[g.scenario].id === "world") {
+    const air = killsOf(g, side, ato).filter((k) => k.air && k.kind !== "squadron");
+    const byAto = new Map<number, number>();
+    for (const k of air) byAto.set(k.ato, (byAto.get(k.ato) ?? 0) + 1);
+    let extra = 0;
+    let tally = 0;
+    for (const n of byAto.values()) {
+      const add = Math.min(2, n);
+      extra += add;
+      tally += add;
+    }
+    lines.push({ label: "The World Watches air-kill bonus (max 2 / ATO)", tally, each: 1, vp: extra });
+  }
+  return lines;
+}
+
+function isNk(cardId: number): boolean {
+  if ([11, 12, 13, 14, 15].includes(cardId)) return true;
+  if (cardId >= 21 && cardId <= 35) return true;
+  if (cardId === 73 || (cardId >= 90 && cardId <= 98)) return true;
+  if (cardId >= 80 && cardId <= 84) return true;
+  return false;
+}
+
+function isNavalCard(cardId: number): boolean {
+  return [77, 85, 86, 87, 88, 89].includes(cardId);
+}
+
+export function scoreLines(g: Game, side: Side, ato?: number): ScoreLine[] {
+  const mission = g.mission[side];
+  const def = mission ? MISSION_BY_ID[mission] : undefined;
+  let lines: ScoreLine[];
+  if (!def || def.name === "Attrition") lines = attritionLines(g, side, ato);
+  else if (def.name === "Interdiction") lines = interdictionLines(g, side, ato);
+  else if (def.name === "Counter-Intervention") lines = counterLines(g, side, ato);
+  else lines = [{ label: "Airbase hits", tally: g.baseHits.filter((b) => b.victim !== side && inAto(ato, b.ato)).reduce((s, b) => s + b.n, 0), each: 1, vp: g.baseHits.filter((b) => b.victim !== side && inAto(ato, b.ato)).reduce((s, b) => s + b.n, 0) }];
+  lines = lines.concat(atoBonus(g, side, ato));
+  if (g.scenario === "reserves" && (g.phase === "game_over" || ato == null) && ato == null) {
+    const intact = g.squadrons.filter((s) => s.side === side && s.fieldedAto > 0 && !s.destroyed).length;
+    lines.push({ label: "Reserves: fielded squadrons still intact", tally: intact, each: 1, vp: intact });
+  }
+  return lines.filter((l) => l.tally > 0 || l.label.startsWith("Ships") || l.label.startsWith("Squadron cards") || l.label.startsWith("Other") || l.label.startsWith("Airbase"));
+}
+
+export function totalVp(g: Game, side: Side, ato?: number): number {
+  return scoreLines(g, side, ato).reduce((s, l) => s + l.vp, 0);
+}
+
+export type TieKey = { shipsAda: number; squadrons: number; other: number; base: number };
+
+export function tieKey(g: Game, side: Side): TieKey {
+  const ks = killsOf(g, side);
+  return {
+    shipsAda: ks.filter((k) => k.kind === "ship" || k.kind === "ada").length,
+    squadrons: ks.filter((k) => k.kind === "squadron").length,
+    other: ks.filter((k) => k.kind !== "ship" && k.kind !== "ada" && k.kind !== "squadron").length,
+    base: g.baseHits.filter((b) => b.victim !== side).reduce((s, b) => s + b.n, 0),
+  };
+}
+
+export function tieWinner(g: Game): Side | "dice" | null {
+  const us = totalVp(g, "US");
+  const prc = totalVp(g, "PRC");
+  if (us > prc) return "US";
+  if (prc > us) return "PRC";
+  const a = tieKey(g, "US");
+  const b = tieKey(g, "PRC");
+  const keys: (keyof TieKey)[] = ["shipsAda", "squadrons", "other", "base"];
+  for (const k of keys) {
+    if (a[k] > b[k]) return "US";
+    if (b[k] > a[k]) return "PRC";
+  }
+  return "dice";
+}
+
+export function killValueLabel(kind: KillRecord["kind"]): string {
+  if (kind === "squadron") return "squadron card";
+  if (kind === "other") return "aircraft";
+  return kind;
+}
+
+export function tokenScoreKind(type: KillRecord["kind"]): number {
+  if (type === "ship" || type === "bomber" || type === "ada" || type === "aew") return 3;
+  if (type === "squadron") return 2;
+  return 1;
+}
+
+export function isAirType(type: import("./types").TokenId): boolean {
+  return TOKEN_BY_ID[type].aircraft;
+}
