@@ -38,10 +38,18 @@ export function loadStore(): Store | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Store;
     if (!parsed?.present?.phase) return null;
+    hydrate(parsed.present);
+    for (const past of parsed.past ?? []) hydrate(past);
     return { present: parsed.present, past: parsed.past ?? [] };
   } catch {
     return null;
   }
+}
+
+/** Old saves predate the opponent-hand tracker. Fill the fields so undo and the UI stay safe. */
+export function hydrate(g: Game): void {
+  if (typeof g.theirHandCount !== "number") g.theirHandCount = typeof g.theirUnknown === "number" ? g.theirUnknown : 0;
+  if (!Array.isArray(g.theirVisible)) g.theirVisible = [];
 }
 
 export function clearStore(): void {

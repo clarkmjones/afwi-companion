@@ -175,7 +175,64 @@ button { cursor: pointer; }
 .search { width: 100%; min-height: 48px; border-radius: 12px; border: 2px solid var(--line); padding: 8px 12px; }
 .tip { background: #fff7e6; border-left: 4px solid var(--gold); padding: 8px 10px; border-radius: 8px; }
 
+.top { position: sticky; top: 0; z-index: 40; }
+.kid-toggle {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 14px;
+  border: 2px solid #e2c27a;
+  background: transparent;
+  color: inherit;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 10px 12px;
+}
+.hero .kid-toggle { color: var(--navy); background: white; }
+.kid-toggle.on { background: var(--navy); color: white; border-color: var(--navy); }
+.top .kid-toggle.on { background: #f8edd4; color: var(--navy); border-color: #f8edd4; }
+.hero .kid-toggle.on { background: var(--navy); color: white; }
+.kid-bar { width: 100%; }
+.kid-pill { background: #f8edd4; color: var(--navy); }
+.kid {
+  background: #fff7e6;
+  border: 2px solid #e2c27a;
+  border-radius: 16px;
+  padding: 14px;
+}
+.kid h2, .kid h3 { margin: 8px 0 4px; font-size: 1.05rem; }
+.kid p { margin: 0 0 8px; }
+.kid-kicker, .kid-progress { font-weight: 800; letter-spacing: 0.04em; color: var(--gold); margin: 0 0 6px; }
+.kid-dice, .kid-rec { margin-top: 8px; }
+.term-wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+.term {
+  border-radius: 999px;
+  border: 2px solid var(--line);
+  background: white;
+  min-height: 40px;
+  padding: 6px 12px;
+}
+.term.fresh { border-color: var(--gold); background: var(--goldbg); }
+.term.on { border-color: var(--navy); }
+.term-def { margin: 6px 0 0; }
+.top .kid-pill { color: var(--navy); background: #f8edd4; }
+.intro-overlay {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  background: rgba(20, 24, 32, 0.45);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 16px;
+  overflow: auto;
+}
+.intro-overlay .sheet { margin-top: 12px; }
+.hand-step { align-items: center; }
+.hand-count { flex: 0 0 3rem; text-align: center; font-size: 1.6rem; }
+.hand-list { max-height: 280px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+
 @media (max-width: 640px) {
   .side-row { grid-template-columns: 1fr; }
   .hero h1 { font-size: 2rem; }
+  .hand-list { max-height: 220px; }
 }

@@ -11,20 +11,53 @@ import { scoreLines, totalVp } from "./engine/scoring";
 import { clearStore, commit, loadStore, newStore, saveStore, undo, type Store } from "./engine/store";
 import type { Game, Side } from "./engine/types";
 import { other } from "./engine/types";
+import { stepKey } from "./kid/explain";
+import { KidIntro, KidPanel, KidToggle } from "./kid/KidUi";
+import { MODE_KEY, readIntroDone, readKidMode, writeIntroDone, writeKidMode } from "./kid/mode";
+import { progressLine } from "./kid/progress";
 import { Board } from "./ui/board";
 import { Choice, DiePad } from "./ui/bits";
+import { HandAsk, HandFields, HandOverlay } from "./ui/hand";
 import { Play } from "./ui/play";
 
 const DEMO = new URLSearchParams(location.search).get("demo");
 
+function savedGame(): boolean {
+  return !DEMO && !!loadStore();
+}
+
 export function App() {
+  const [hadSave] = useState(() => savedGame());
   const [store, setStore] = useState<Store>(() => (DEMO ? demoStore(DEMO) : loadStore() ?? newStore()));
   const [sheet, setSheet] = useState<"rules" | "fix" | null>(null);
+  const [handOpen, setHandOpen] = useState(false);
+  const [helpNonce, setHelpNonce] = useState(0);
+  const [kid, setKid] = useState(() => {
+    const on = readKidMode(localStorage, savedGame());
+    if (localStorage.getItem(MODE_KEY) == null) writeKidMode(localStorage, on);
+    return on;
+  });
+  const [intro, setIntro] = useState(false);
   const g = store.present;
 
   useEffect(() => {
     if (!DEMO) saveStore(store);
   }, [store]);
+
+  useEffect(() => {
+    if (kid && !readIntroDone(localStorage) && (g.phase === "title" || g.phase === "side")) setIntro(true);
+  }, [kid, g.phase]);
+
+  function setMode(on: boolean) {
+    writeKidMode(localStorage, on);
+    setKid(on);
+    if (on && !readIntroDone(localStorage)) setIntro(true);
+  }
+
+  function finishIntro() {
+    writeIntroDone(localStorage);
+    setIntro(false);
+  }
 
   function send(ev: Ev) {
     setStore((s) => commit(s, ev));
@@ -41,18 +74,28 @@ export function App() {
           <span className="pill us">US {totalVp(g, "US")}</span>
           <span className="pill prc">PRC {totalVp(g, "PRC")}</span>
           <span className="pill">Cyber {g.cyber.US}/{g.cyber.PRC}</span>
+          {kid && <span className="pill kid-pill">{progressLine(g)}</span>}
         </div>
         <div className="row">
           <button type="button" onClick={() => { clearStore(); setStore(newStore()); }}>New</button>
           <button type="button" onClick={() => setStore((s) => undo(s))}>Undo</button>
           <button type="button" onClick={() => setSheet("rules")}>Rules</button>
           <button type="button" onClick={() => setSheet("fix")}>Fix board</button>
+          <button type="button" onClick={() => setHandOpen(true)}>Opponent cards</button>
+          {kid && <button type="button" onClick={() => setHelpNonce((n) => n + 1)}>What do I do?</button>}
+        </div>
+        <div className="kid-bar">
+          <KidToggle on={kid} onChange={setMode} />
         </div>
       </header>
       <main className="main">
         {g.error && <div className="error" role="alert">{g.error}</div>}
         {showBoard && <Board g={g} />}
-        {g.phase === "title" || g.phase === "side" ? <Title send={send} saved={!DEMO && !!loadStore()} onReset={() => { clearStore(); setStore(newStore()); }} /> : null}
+        {kid && g.phase !== "play" && (
+          <KidPanel step={stepKey(g.phase, g.pending?.op ?? null, g.active, null)} pending={g.pending} game={g} helpNonce={helpNonce} debrief={g.phase === "game_over"} />
+        )}
+        {g.phase !== "play" && g.phase !== "their_setup" && <HandAsk g={g} send={send} kid={kid} />}
+        {g.phase === "title" || g.phase === "side" ? <Title send={send} saved={hadSave} onReset={() => { clearStore(); setStore(newStore()); }} kid={kid} setMode={setMode} /> : null}
         {g.phase === "scenario" && <Scenario g={g} send={send} />}
         {g.phase === "mission" && <Mission g={g} send={send} />}
         {g.phase === "posture" && <Posture g={g} send={send} />}
@@ -75,7 +118,7 @@ export function App() {
         )}
         {g.phase === "intel_seen" && <IntelPick g={g} send={send} mode="seen" />}
         {g.phase === "intel_shown" && <IntelPick g={g} send={send} mode="shown" />}
-        {g.phase === "play" && <Play g={g} send={send} />}
+        {g.phase === "play" && <Play g={g} send={send} kid={kid} helpNonce={helpNonce} />}
         {g.phase === "ato_break" && (
           <section className="card stack">
             <h2>ATO {g.ato - 1} is over</h2>
@@ -86,13 +129,15 @@ export function App() {
         )}
         {g.phase === "game_over" && <End g={g} send={send} onReset={() => { clearStore(); setStore(newStore()); }} />}
       </main>
-      {sheet === "rules" && <Rules onClose={() => setSheet(null)} step={g.pending?.op || g.phase} />}
-      {sheet === "fix" && <Fix g={g} send={send} onClose={() => setSheet(null)} />}
+      {sheet === "rules" && <Rules onClose={() => setSheet(null)} step={g.pending?.op || g.phase} kid={kid} game={g} />}
+      {sheet === "fix" && <Fix g={g} send={send} onClose={() => setSheet(null)} kid={kid} />}
+      {handOpen && <HandOverlay g={g} send={send} kid={kid} onClose={() => setHandOpen(false)} />}
+      {intro && <KidIntro onDone={finishIntro} />}
     </div>
   );
 }
 
-function Title({ send, saved, onReset }: { send: (ev: Ev) => void; saved: boolean; onReset: () => void }) {
+function Title({ send, saved, onReset, kid, setMode }: { send: (ev: Ev) => void; saved: boolean; onReset: () => void; kid: boolean; setMode: (on: boolean) => void }) {
   return (
     <section className="hero">
       <h1>
@@ -102,6 +147,7 @@ function Title({ send, saved, onReset }: { send: (ev: Ev) => void; saved: boolea
         <span className="kicker">FTALTAD</span>
       </h1>
       <p className="lede">A coach for one team at the real Air Force Wargame Indo-Pacific table. No accounts. You tap what happened. It tells you the next move, in plain English. The other team can run their own phone — nothing is shared.</p>
+      <KidToggle on={kid} onChange={setMode} />
       <div className="side-row">
         <button className="side us" onClick={() => send({ t: "side", side: "US" })}>US<small>We play blue</small></button>
         <button className="side prc" onClick={() => send({ t: "side", side: "PRC" })}>PRC<small>We play red</small></button>
@@ -195,7 +241,8 @@ function Enablers({ g, send }: { g: Game; send: (ev: Ev) => void }) {
 
 function TheirSetup({ g, send }: { g: Game; send: (ev: Ev) => void }) {
   const [sq, setSq] = useState(4);
-  const [en, setEn] = useState(6);
+  const [en, setEn] = useState(g.theirHandCount || 6);
+  const [visible, setVisible] = useState<number[]>(g.theirVisible);
   const sos = g.scenario === "sos" || g.scenario === "tournament" || g.scenario === "meeting";
   const [posture, setPosture] = useState<number | null>(null);
   return (
@@ -204,8 +251,7 @@ function TheirSetup({ g, send }: { g: Game; send: (ev: Ev) => void }) {
       <p>You do not need their secret cards. Count the face-down squadron cards and how many enablers they took.</p>
       <p>Squadron cards</p>
       <div className="row">{[3, 4].map((n) => <button key={n} className={sq === n ? "primary" : "ghost"} onClick={() => setSq(n)}>{n}</button>)}</div>
-      <p>Enablers</p>
-      <div className="row">{[0, 4, 5, 6].map((n) => <button key={n} className={en === n ? "primary" : "ghost"} onClick={() => setEn(n)}>{n}</button>)}</div>
+      <HandFields side={other(g.ourSide)} count={en} visible={visible} onCount={setEn} onVisible={setVisible} kid={false} />
       {!sos && (
         <>
           <p>Their posture, if it is face up</p>
@@ -214,7 +260,7 @@ function TheirSetup({ g, send }: { g: Game; send: (ev: Ev) => void }) {
           ))}
         </>
       )}
-      <button className="primary" onClick={() => send({ t: "their_setup", squadrons: sq, enablers: en, posture })}>That's their setup</button>
+      <button className="primary" onClick={() => send({ t: "their_setup", squadrons: sq, enablers: en, posture, visible })}>That's their setup</button>
     </section>
   );
 }
@@ -320,7 +366,7 @@ const EXPLAIN: Record<string, string> = {
   squadrons: "SOS brings 3 or 4 squadrons. Fighters generate on your first band. Bombers and AEW may use standoff. UAS may use any band. A contingency location rolls a D4 for how many launch.",
 };
 
-function Rules({ onClose, step }: { onClose: () => void; step: string }) {
+function Rules({ onClose, step, kid, game }: { onClose: () => void; step: string; kid: boolean; game: Game }) {
   const [q, setQ] = useState("");
   const query = q.trim().toLowerCase();
   const tokens = TOKENS.filter((t) => !query || `${t.name} ${t.why}`.toLowerCase().includes(query));
@@ -328,6 +374,7 @@ function Rules({ onClose, step }: { onClose: () => void; step: string }) {
   return (
     <div className="overlay" role="dialog" aria-label="Rules lookup">
       <div className="sheet stack">
+        {kid && <KidPanel step="rules" pending={null} game={game} helpNonce={0} anchor={false} />}
         <h2>Explain this step</h2>
         <p>{EXPLAIN[step] ?? "Tap a token or card. The numbers are the printed ones: range, the die you need, and what Winchester means."}</p>
         <input className="search" placeholder="Search F-22, Badger, cyber…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search tokens and cards" />
@@ -347,10 +394,11 @@ function Rules({ onClose, step }: { onClose: () => void; step: string }) {
   );
 }
 
-function Fix({ g, send, onClose }: { g: Game; send: (ev: Ev) => void; onClose: () => void }) {
+function Fix({ g, send, onClose, kid }: { g: Game; send: (ev: Ev) => void; onClose: () => void; kid: boolean }) {
   return (
     <div className="overlay" role="dialog" aria-label="Fix the board">
       <div className="sheet stack">
+        {kid && <KidPanel step="fix" pending={null} game={g} helpNonce={0} anchor={false} />}
         <h2>Fix the board</h2>
         <p>Corrections do not award victory points. Use the turn buttons if something was actually destroyed.</p>
         {g.tokens.map((t) => (

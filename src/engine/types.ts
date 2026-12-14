@@ -214,6 +214,10 @@ export type Game = {
   hand: Record<Side, HandCard[]>;
   spentForever: number[];
   theirUnknown: number;
+  /** Enabler cards the opponent still holds. Entered by the user, then updated when one leaves the hand. */
+  theirHandCount: number;
+  /** Enabler card ids the user can currently see in the opponent's hand. */
+  theirVisible: number[];
   theirSquadronCount: number;
   played: { cardId: number; side: Side; ato: number; turn: number }[];
   activated: { cardId: number; ato: number; side: Side }[];

@@ -4,6 +4,7 @@ import { netMode, pAtLeast, pct } from "./dice";
 import { hasEffect, holding } from "./mutate";
 import { acquireTargets, bandChoicesForGenerate, moveDestinations, relaunchable, shootTargets } from "./legal";
 import { inRange, locShort, ownStandoff } from "./range";
+import { annotateRecommendations } from "./hand";
 import type { Game, Loc, Recommendation, Target, Token } from "./types";
 import { other } from "./types";
 
@@ -20,7 +21,7 @@ function lead(g: Game): string {
 export function recommend(g: Game): Recommendation[] {
   if (g.phase !== "play" && g.phase !== "game_over") return [];
   const pending = pendingRecs(g);
-  if (pending.length) return pending.slice(0, 3);
+  if (pending.length) return annotateRecommendations(g, pending.slice(0, 3));
   const recs = [...reactions(g), ...general(g)];
   recs.sort((a, b) => b.score - a.score);
   const out: Recommendation[] = [];
@@ -31,7 +32,7 @@ export function recommend(g: Game): Recommendation[] {
     out.push(rec);
     if (out.length === 3) break;
   }
-  return out;
+  return annotateRecommendations(g, out);
 }
 
 function pendingRecs(g: Game): Recommendation[] {

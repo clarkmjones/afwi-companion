@@ -38,6 +38,8 @@ export function freshGame(): Game {
     hand: { US: [], PRC: [] },
     spentForever: [],
     theirUnknown: 6,
+    theirHandCount: 0,
+    theirVisible: [],
     theirSquadronCount: 4,
     played: [],
     activated: [],
@@ -229,6 +231,18 @@ export function scenarioLocks(scenario: ScenarioId): boolean {
   return SCENARIO_BY_ID[scenario].sosShape;
 }
 
+/** A card left the opponent's hand because it was played. Drop it from the visible list and lower the count, but never below the cards we can still see. */
+export function noteTheirCardPlayed(g: Game, cardId: number): void {
+  g.theirVisible = g.theirVisible.filter((id) => id !== cardId);
+  g.theirHandCount = Math.max(g.theirVisible.length, g.theirHandCount - 1);
+}
+
+/** Cards left the hand without us learning which ones (a sacrifice, or a forced discard). */
+export function noteTheirHandShrunk(g: Game, n: number): void {
+  if (n <= 0) return;
+  g.theirHandCount = Math.max(g.theirVisible.length, g.theirHandCount - n);
+}
+
 export function markPlayed(g: Game, side: Side, cardId: number): void {
   const card = ENABLER_BY_ID[cardId];
   g.played.push({ cardId, side, ato: g.ato, turn: g.turn });
@@ -239,6 +253,7 @@ export function markPlayed(g: Game, side: Side, cardId: number): void {
     const known = g.hand[side].find((c) => c.cardId === cardId && !c.used);
     if (known) known.used = true;
     else if (g.theirUnknown > 0) g.theirUnknown -= 1;
+    noteTheirCardPlayed(g, cardId);
   }
   if (card?.usage === "1U") {
     if (!g.spentForever.includes(cardId)) g.spentForever.push(cardId);

@@ -57,6 +57,7 @@ import {
   makeToken,
   markPlayed,
   noteDecision,
+  noteTheirHandShrunk,
   raiseCyber,
   removeUnscored,
   say,
@@ -86,7 +87,8 @@ export type Ev =
   | { t: "posture"; cardId: number }
   | { t: "squadrons"; picks: { cardId: number; home: "airbase" | "cl" }[] }
   | { t: "enablers"; cardIds: number[] }
-  | { t: "their_setup"; squadrons: number; enablers: number; posture: number | null }
+  | { t: "their_setup"; squadrons: number; enablers: number; posture: number | null; visible?: number[] }
+  | { t: "their_hand"; count: number; visible: number[] }
   | { t: "sacrifice"; cardIds: number[]; theirCount: number }
   | { t: "roll"; value: D4 }
   | { t: "first"; side: Side }
@@ -130,6 +132,7 @@ export function reduce(g0: Game, ev: Ev): Game {
 }
 
 function apply(g: Game, ev: Ev): string | null {
+  if (ev.t === "their_hand") return setTheirHand(g, ev.count, ev.visible);
   if (g.pending && !resolvesPending(ev)) return "Finish the step on screen first — or undo it.";
   if (g.pending) return resolvePending(g, ev);
 
@@ -180,7 +183,7 @@ function apply(g: Game, ev: Ev): string | null {
     case "enablers":
       return commitEnablers(g, ev.cardIds);
     case "their_setup":
-      return commitTheirSetup(g, ev.squadrons, ev.enablers, ev.posture);
+      return commitTheirSetup(g, ev.squadrons, ev.enablers, ev.posture, ev.visible);
     case "sacrifice":
       return commitSacrifice(g, ev.cardIds, ev.theirCount);
     case "roll":
@@ -297,10 +300,13 @@ function commitEnablers(g: Game, ids: number[]): string | null {
   return null;
 }
 
-function commitTheirSetup(g: Game, squadrons: number, enablers: number, posture: number | null): string | null {
+function commitTheirSetup(g: Game, squadrons: number, enablers: number, posture: number | null, visible?: number[]): string | null {
   if (squadrons < 1 || squadrons > 8) return "Check the number of squadron cards on their base.";
   g.theirSquadronCount = squadrons;
   g.theirUnknown = Math.max(0, enablers);
+  const seen = (visible ?? []).filter((id, i, all) => ENABLER_BY_ID[id]?.side === other(g.ourSide) && all.indexOf(id) === i);
+  g.theirVisible = seen;
+  g.theirHandCount = Math.max(Math.max(0, enablers), seen.length);
   g.hand[other(g.ourSide)] = [];
   if (!SCENARIO_BY_ID[g.scenario].sosShape && posture) {
     const p = POSTURE_BY_ID[posture];
@@ -326,6 +332,25 @@ function commitTheirSetup(g: Game, squadrons: number, enablers: number, posture:
   return null;
 }
 
+function setTheirHand(g: Game, count: number, visible: number[]): string | null {
+  if (!Number.isInteger(count) || count < 0 || count > 16) return "Card count should be 0 to 16.";
+  const them = other(g.ourSide);
+  const ids: number[] = [];
+  for (const id of visible) {
+    if (ids.includes(id)) continue;
+    const card = ENABLER_BY_ID[id];
+    if (!card || card.side !== them) return "That card is not in their deck.";
+    if (g.spentForever.includes(id)) return `${card.name} is already used for the campaign.`;
+    ids.push(id);
+  }
+  if (ids.length > count) return "You can see more cards than they hold.";
+  g.theirHandCount = count;
+  g.theirVisible = ids;
+  const names = ids.map((id) => ENABLER_BY_ID[id].name);
+  say(g, names.length ? `Opponent hand: ${count} cards. You can see ${names.join(", ")}.` : `Opponent hand: ${count} cards. None visible.`);
+  return null;
+}
+
 function commitSacrifice(g: Game, ids: number[], theirCount: number): string | null {
   if (theirCount < 0 || theirCount > 6) return "Their sacrifice count should be 0 to 6.";
   for (const id of ids) {
@@ -335,6 +360,7 @@ function commitSacrifice(g: Game, ids: number[], theirCount: number): string | n
   }
   g.sacMod[g.ourSide] = ids.length;
   g.sacMod[other(g.ourSide)] = theirCount;
+  noteTheirHandShrunk(g, theirCount);
   g.phase = "init_us";
   say(g, `Your modifier is +${ids.length}. Theirs is +${theirCount}. Roll 1 D4 and add your modifier.`);
   if (ids.length) noteDecision(g, `Sacrificed ${ids.map(cardName).join(", ")} for initiative.`);
@@ -440,7 +466,9 @@ function commitSeen(g: Game, ids: number[]): string | null {
       g.hand[card.side].push({ cardId: id, used: false, sacrificed: false, revealed: true });
       g.theirUnknown = Math.max(0, g.theirUnknown - 1);
     }
+    if (!g.theirVisible.includes(id)) g.theirVisible.push(id);
   }
+  if (g.theirHandCount < g.theirVisible.length) g.theirHandCount = g.theirVisible.length;
   g.phase = "intel_shown";
   say(g, g.intelNeedShown
     ? `You choose which ${g.intelNeedShown} of your enablers they see. At least one stays hidden.`
@@ -570,6 +598,8 @@ function endAto(g: Game): string | null {
   g.hand[g.ourSide] = g.hand[g.ourSide].filter((c) => !c.sacrificed);
   for (const c of g.hand[g.ourSide]) c.used = false;
   g.hand[other(g.ourSide)] = [];
+  g.theirVisible = [];
+  g.theirHandCount = 0;
   if (g.ato >= g.atoLimit) return finishGame(g);
   g.ato += 1;
   g.phase = "ato_break";
@@ -1389,6 +1419,7 @@ function resolveChoose(g: Game, ids: string[]): string | null {
     const n = bagNum(bag, "n");
     if (ids[0] === "discard") {
       g.pending = null;
+      if (side === g.ourSide) noteTheirHandShrunk(g, n);
       g.theirUnknown = Math.max(0, g.theirUnknown - (side === g.ourSide ? n : 0));
       say(g, `They discard ${n} enabler${n === 1 ? "" : "s"}. They choose which. Write the names in the log if you saw them.`);
       return null;

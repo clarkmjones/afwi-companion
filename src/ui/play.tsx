@@ -18,7 +18,10 @@ import { recommend } from "../engine/recommend";
 import { locShort } from "../engine/range";
 import type { Game, Loc, Recommendation, Target } from "../engine/types";
 import { other } from "../engine/types";
+import { stepKey } from "../kid/explain";
+import { KidPanel, KidRec } from "../kid/KidUi";
 import { Choice, DiePad } from "./bits";
+import { HandAsk } from "./hand";
 
 const TIPS: Record<string, string> = {
   acquire_die: "Acquisition: add any bonus to the D4. Meet or beat the number on the token's back and flip it. Equal counts. The band you occupy does not cost a step.",
@@ -30,7 +33,7 @@ const TIPS: Record<string, string> = {
   intel: "The die is how many enemy enablers you may see. They always keep one hidden, and they choose which cards to show.",
 };
 
-export function Play({ g, send }: { g: Game; send: (ev: Ev) => void }) {
+export function Play({ g, send, kid = false, helpNonce = 0 }: { g: Game; send: (ev: Ev) => void; kid?: boolean; helpNonce?: number }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [alloc, setAlloc] = useState<Record<string, number>>({});
@@ -60,6 +63,8 @@ export function Play({ g, send }: { g: Game; send: (ev: Ev) => void }) {
 
   return (
     <>
+      {kid && <KidPanel step={stepKey(g.phase, g.pending?.op ?? null, g.active, draft)} pending={g.pending} game={g} helpNonce={helpNonce} />}
+      <HandAsk g={g} send={send} kid={kid} draft={draft} />
       {tip && (
         <div className="tip">
           <strong>First time: </strong>{tip}
@@ -71,6 +76,7 @@ export function Play({ g, send }: { g: Game; send: (ev: Ev) => void }) {
           <div className="tag">C-45 · after their last move</div>
           <h2>{recs[0].title}</h2>
           <p>{recs[0].why}</p>
+          {kid && <KidRec rec={recs[0]} />}
           {recs[0].odds && <p className="odds"><strong>{recs[0].odds}</strong></p>}
           {recs[0].action && g.active === "us" && !g.pending && (
             <button className="primary" onClick={() => doRec(recs[0])}>We'll do this</button>
